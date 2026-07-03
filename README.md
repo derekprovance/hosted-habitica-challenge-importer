@@ -87,14 +87,3 @@ See `take_this_challenges.json` for full examples. The expected shape:
   }
 ]
 ```
-
-### Supported category slugs
-
-| Use in JSON | Stored as |
-|---|---|
-| `mental-health` | `mental_health` |
-| `health-wellness` | `health_fitness` |
-| `self-improvement` | `self_improvement` |
-| `time-management` | `time_management` |
-| `getting-organized` | `getting_organized` |
-| `creativity` | `creativity` |

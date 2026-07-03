@@ -45,22 +45,30 @@ const COM_HEADERS = () => ({
   "x-client": `${COM_ID}--habitica-importer`,
 });
 
-// --- Category mapping (JSON slugs → Habitica API slugs) ---
+// --- Category resolution (dynamic, fetched from instance) ---
 
-const CATEGORY_MAP = {
-  "mental-health":    "mental_health",
-  "health-wellness":  "health_fitness",
-  "self-improvement": "self_improvement",
-  "time-management":  "time_management",
-  "getting-organized":"getting_organized",
-  creativity:         "creativity",
-};
+let _validCategories = null;
 
-function mapCategories(cats) {
-  return (cats || []).map((c) => {
-    const raw = typeof c === "string" ? c : c.slug;
-    const slug = CATEGORY_MAP[raw] || raw;
-    return { slug, name: slug };
+async function getValidCategories() {
+  if (_validCategories) return _validCategories;
+  const res = await fetch(`${HOST}/api/v3/content`, { headers: ADMIN_HEADERS() });
+  const json = await res.json();
+  if (!res.ok) throw new Error(`Failed to fetch content: ${res.status}`);
+  const cats = json.data?.categoryOptions ?? [];
+  _validCategories = new Set(cats.map((c) => c.key));
+  return _validCategories;
+}
+
+async function mapCategories(cats) {
+  const valid = await getValidCategories();
+  return (cats || []).flatMap((c) => {
+    if (typeof c !== "string") return [{ slug: c.slug, name: c.name || c.slug }];
+    const slug = c.replace(/-/g, "_");
+    if (!valid.has(slug)) {
+      console.warn(`  ⚠ Unknown category "${c}" (normalized: "${slug}") — skipping`);
+      return [];
+    }
+    return [{ slug, name: slug }];
   });
 }
 
@@ -162,7 +170,7 @@ async function importChallenge(challenge, label) {
       description: challenge.description || "",
       group:       TAVERN_ID,
       prize:       challenge.prize || 0,
-      categories:  mapCategories(challenge.categories),
+      categories:  await mapCategories(challenge.categories),
     });
 
     const challengeId = created._id;
