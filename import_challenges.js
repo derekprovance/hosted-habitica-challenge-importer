@@ -18,9 +18,10 @@ const TAVERN_ID = process.env.TAVERN_GROUP_ID;
 const COM_ID    = process.env.HABITICA_COM_USER_ID;
 const COM_KEY   = process.env.HABITICA_COM_API_KEY;
 
-function validateEnv(requireCom = false) {
-  const missing = ["HABITICA_HOST", "ADMIN_USER_ID", "ADMIN_API_KEY", "TAVERN_GROUP_ID"]
-    .filter((k) => !process.env[k]);
+function validateEnv(requireCom = false, requireGroup = true) {
+  const required = ["HABITICA_HOST", "ADMIN_USER_ID", "ADMIN_API_KEY"];
+  if (requireGroup) required.push("TAVERN_GROUP_ID");
+  const missing = required.filter((k) => !process.env[k]);
   if (requireCom) {
     if (!COM_ID) missing.push("HABITICA_COM_USER_ID");
     if (!COM_KEY) missing.push("HABITICA_COM_API_KEY");
@@ -100,41 +101,19 @@ async function apiFetch(url, headers) {
   return json.data;
 }
 
-// --- Delete existing ---
+// --- Delete a single challenge ---
 
-async function deleteExisting() {
-  let page = 0;
-  let totalDeleted = 0;
+async function deleteChallenge(id) {
+  const challenge = await apiFetch(`${HOST}/api/v3/challenges/${id}`, ADMIN_HEADERS());
+  console.log(`Deleting "${challenge.name}" (${id})...`);
 
-  while (true) {
-    const res = await fetch(
-      `${HOST}/api/v3/challenges/groups/${TAVERN_ID}?page=${page}`,
-      { headers: ADMIN_HEADERS() }
-    );
-    const json = await res.json();
-    if (!res.ok) {
-      throw new Error(`Failed to list challenges: ${res.status} ${JSON.stringify(json)}`);
-    }
-    const existing = json.data || [];
-    if (existing.length === 0) break;
-
-    if (page === 0) console.log("Deleting existing challenges...");
-    for (const c of existing) {
-      const del = await fetch(`${HOST}/api/v3/challenges/${c._id}`, {
-        method: "DELETE",
-        headers: ADMIN_HEADERS(),
-      });
-      const result = await del.json();
-      if (del.ok) console.log(`  Deleted: "${c.name}"`);
-      else console.error(`  Failed to delete "${c.name}": ${JSON.stringify(result)}`);
-      await sleep(150);
-      totalDeleted++;
-    }
-    page++;
-  }
-
-  if (totalDeleted === 0) console.log("No existing challenges to delete.");
-  console.log();
+  const del = await fetch(`${HOST}/api/v3/challenges/${id}`, {
+    method: "DELETE",
+    headers: ADMIN_HEADERS(),
+  });
+  const result = await del.json();
+  if (del.ok) console.log(`  Deleted: "${challenge.name}"`);
+  else throw new Error(`Failed to delete "${challenge.name}": ${JSON.stringify(result)}`);
 }
 
 // --- Task builder ---
@@ -155,6 +134,9 @@ function buildTaskPayload(task) {
     base.everyX    = task.everyX    || 1;
     base.startDate = task.startDate || new Date().toISOString();
     if (task.repeat) base.repeat = task.repeat;
+  }
+  if (task.type === "todo") {
+    if (task.date) base.date = task.date;
   }
   return base;
 }
@@ -226,29 +208,37 @@ async function fetchFromHabitica(url) {
 program
   .name("import_challenges")
   .description("Import challenges into a self-hosted Habitica instance")
-  .option("--url <url>",   "Import a single challenge from a habitica.com URL")
-  .option("--file <path>", "Import from a specific JSON file (single object or array)")
-  .option("--clean",       "Delete all existing Tavern challenges before importing")
+  .option("--url <url>",    "Import a single challenge from a habitica.com URL")
+  .option("--file <path>",  "Import from a specific JSON file (single object or array)")
+  .option("--delete <id>",  "Delete a single challenge by ID from the self-hosted instance")
   .addHelpText("after", `
 Examples:
   node import_challenges.js
-  node import_challenges.js --clean
   node import_challenges.js --url https://habitica.com/challenges/7f5390b5-8703-48a8-9a28-829cc507b053
   node import_challenges.js --file my_challenges.json
-  node import_challenges.js --clean --file my_challenges.json`);
+  node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156`);
 
 program.parse();
-const { url: urlArg, file: fileArg, clean } = program.opts();
+const { url: urlArg, file: fileArg, delete: deleteArg } = program.opts();
 
 async function main() {
+  if (deleteArg && (urlArg || fileArg)) {
+    console.error("Error: --delete cannot be combined with --url or --file.");
+    program.help();
+  }
+
+  if (deleteArg) {
+    validateEnv(false, false);
+    await deleteChallenge(deleteArg);
+    return;
+  }
+
   if (urlArg && fileArg) {
     console.error("Error: --url and --file cannot be used together.");
     program.help();
   }
 
   validateEnv(!!urlArg);
-
-  if (clean) await deleteExisting();
 
   if (urlArg) {
     const challenge = await fetchFromHabitica(urlArg);

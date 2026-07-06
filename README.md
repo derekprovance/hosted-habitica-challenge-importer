@@ -56,14 +56,12 @@ node import_challenges.js --url https://habitica.com/challenges/7f5390b5-8703-48
 
 Requires `HABITICA_COM_USER_ID` and `HABITICA_COM_API_KEY` to be set in `.env`.
 
-### Clean before importing
+### Delete a single challenge
 
-Add `--clean` to delete all existing Tavern challenges before running any import:
+Add `--delete <id>` to remove one challenge from the self-hosted instance by its ID:
 
 ```bash
-node import_challenges.js --clean
-node import_challenges.js --clean --url https://habitica.com/challenges/...
-node import_challenges.js --clean --file my_challenges.json
+node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156
 ```
 
 ## JSON Challenge Format
@@ -82,7 +80,7 @@ See `take_this_challenges.json` for full examples. The expected shape:
     "tasks": [
       { "type": "habit",  "text": "Task name", "notes": "Details", "up": true, "down": false, "priority": 1 },
       { "type": "daily",  "text": "Task name", "notes": "Details", "frequency": "weekly", "everyX": 1, "repeat": { "su": true, "m": false, "t": false, "w": false, "th": false, "f": false, "s": false }, "priority": 1 },
-      { "type": "todo",   "text": "Task name", "notes": "Details", "priority": 1.5 }
+      { "type": "todo",   "text": "Task name", "notes": "Details", "priority": 1.5, "date": "2026-07-30" }
     ]
   }
 ]
