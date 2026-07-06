@@ -10,8 +10,8 @@ Source of truth: `import_challenges.js` (`buildTaskPayload`, `importChallenge`, 
 | `shortName` | string | yes | Short display name |
 | `summary` | string | no | Defaults to `name` if omitted |
 | `description` | string | no | Defaults to `""` |
-| `prize` | number | no | Gems awarded; defaults to `0` |
-| `categories` | string[] | no | Must be one of the instance's fixed category keys — Habitica ships a hardcoded category list with no API to add to it. Run `node import_challenges.js --list-categories` to print the current valid keys/names before picking; unknown slugs are silently dropped at import time with a console warning, not an error, so pre-checking here avoids losing categories silently. |
+| `prize` | number | no | Gems awarded; defaults to `0`. Note: public destinations (no flag / `--tavern`) require `prize >= 1`. |
+| `categories` | string[] | no | Must be one of the instance's fixed category keys — Habitica ships a hardcoded category list with no API to add to it. Run `node import_challenges.js --list-categories` to print the current valid keys/names before picking; unknown slugs are silently dropped at import time with a console warning, not an error, so pre-checking here avoids losing categories silently. **Exception:** `habitica_official` is staff-reserved — applying it as a non-admin user (`--tavern`/`--group`) fails the entire create with `401 NotAuthorized: "You don't have the required privileges."`, so don't pick it unless creating as the admin. |
 | `tasks` | array | no | See task types below; defaults to `[]` |
 
 ## Task objects (`tasks[]`)
@@ -81,4 +81,13 @@ Prints every valid category `key — name` pair for the configured instance, sor
 node import_challenges.js --file <path-to-json>
 ```
 
-Requires `.env` with `HABITICA_HOST`, `ADMIN_USER_ID`, `ADMIN_API_KEY`, `TAVERN_GROUP_ID` set (see `.env.example`).
+Pick the destination with a flag (target ids come from `.env`, not the command
+line):
+
+```bash
+node import_challenges.js --file <path-to-json>            # public challenge in the Tavern, as admin
+node import_challenges.js --file <path-to-json> --tavern   # Tavern, as your user (USER_ID/API_KEY)
+node import_challenges.js --file <path-to-json> --group    # your GROUP_ID, as your user
+```
+
+Requires `.env` with `HABITICA_HOST`, `ADMIN_USER_ID`, `ADMIN_API_KEY`, `TAVERN_GROUP_ID` set (see `.env.example`). `--tavern`/`--group` additionally need `USER_ID`/`API_KEY` (your credentials), and `--group` needs `GROUP_ID`.

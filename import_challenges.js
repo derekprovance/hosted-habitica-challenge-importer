@@ -15,17 +15,20 @@ const HOST      = process.env.HABITICA_HOST;
 const ADMIN_ID  = process.env.ADMIN_USER_ID;
 const ADMIN_KEY = process.env.ADMIN_API_KEY;
 const TAVERN_ID = process.env.TAVERN_GROUP_ID;
+const GROUP_ID  = process.env.GROUP_ID;
+const USER_ID   = process.env.USER_ID;
+const USER_KEY  = process.env.API_KEY;
 const COM_ID    = process.env.HABITICA_COM_USER_ID;
 const COM_KEY   = process.env.HABITICA_COM_API_KEY;
 
-function validateEnv({ requireCom = false, requireTavern = true } = {}) {
+// destination: "none" (delete/list) | "public" (admin→tavern) | "tavern" (user→tavern) | "group" (user→group)
+function validateEnv({ requireCom = false, destination = "public" } = {}) {
   const required = ["HABITICA_HOST", "ADMIN_USER_ID", "ADMIN_API_KEY"];
-  if (requireTavern) required.push("TAVERN_GROUP_ID");
+  if (destination === "public" || destination === "tavern") required.push("TAVERN_GROUP_ID");
+  if (destination === "group") required.push("GROUP_ID");
+  if (destination === "tavern" || destination === "group") required.push("USER_ID", "API_KEY");
+  if (requireCom) required.push("HABITICA_COM_USER_ID", "HABITICA_COM_API_KEY");
   const missing = required.filter((k) => !process.env[k]);
-  if (requireCom) {
-    if (!COM_ID) missing.push("HABITICA_COM_USER_ID");
-    if (!COM_KEY) missing.push("HABITICA_COM_API_KEY");
-  }
   if (missing.length) {
     console.error(`Missing required environment variables: ${missing.join(", ")}`);
     console.error("Ensure these are set in your .env file.");
@@ -44,6 +47,12 @@ const COM_HEADERS = () => ({
   "x-api-user": COM_ID,
   "x-api-key": COM_KEY,
   "x-client": `${COM_ID}--habitica-importer`,
+});
+
+const USER_HEADERS = () => ({
+  "Content-Type": "application/json",
+  "x-api-user": USER_ID,
+  "x-api-key": USER_KEY,
 });
 
 // --- Category resolution (dynamic, fetched from instance) ---
@@ -93,10 +102,10 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function apiPost(path, body) {
+async function apiPost(path, body, headers = ADMIN_HEADERS()) {
   const res = await fetch(`${HOST}${path}`, {
     method: "POST",
-    headers: ADMIN_HEADERS(),
+    headers,
     body: JSON.stringify(body),
   });
   const json = await res.json();
@@ -157,27 +166,27 @@ function buildTaskPayload(task) {
 
 // --- Import a single challenge object ---
 
-async function importChallenge(challenge, label) {
+async function importChallenge(challenge, label, dest) {
   try {
     const created = await apiPost("/api/v3/challenges", {
       name:        challenge.name,
       shortName:   challenge.shortName,
       summary:     challenge.summary || challenge.name,
       description: challenge.description || "",
-      group:       TAVERN_ID,
+      group:       dest.group,
       prize:       challenge.prize || 0,
       categories:  await mapCategories(challenge.categories),
-    });
+    }, dest.headers);
 
     const challengeId = created._id;
     const tasks = challenge.tasks || [];
 
     if (tasks.length > 0) {
       await sleep(200);
-      await apiPost(`/api/v3/tasks/challenge/${challengeId}`, tasks.map(buildTaskPayload));
+      await apiPost(`/api/v3/tasks/challenge/${challengeId}`, tasks.map(buildTaskPayload), dest.headers);
     }
 
-    console.log(`✓ ${label} — id: ${challengeId}, tasks: ${tasks.length}`);
+    console.log(`✓ ${label} — id: ${challengeId}, tasks: ${tasks.length}, group: ${dest.group}`);
     return true;
   } catch (err) {
     console.error(`✗ ${label} — ${err.message}`);
@@ -187,12 +196,12 @@ async function importChallenge(challenge, label) {
 
 // --- Import from list ---
 
-async function importList(challenges) {
+async function importList(challenges, dest) {
   let passed = 0;
   let failed = 0;
   for (let i = 0; i < challenges.length; i++) {
     const label = `[${i + 1}/${challenges.length}] "${challenges[i].name}"`;
-    const ok = await importChallenge(challenges[i], label);
+    const ok = await importChallenge(challenges[i], label, dest);
     if (ok) passed++; else failed++;
     if (i < challenges.length - 1) await sleep(300);
   }
@@ -224,51 +233,64 @@ program
   .description("Import challenges into a self-hosted Habitica instance")
   .addOption(new Option("--url <url>",   "Import a single challenge from a habitica.com URL").conflicts(["file", "delete", "listCategories"]))
   .addOption(new Option("--file <path>", "Import from a specific JSON file (single object or array)").conflicts(["url", "delete", "listCategories"]))
-  .addOption(new Option("--delete <id>", "Delete a single challenge by ID from the self-hosted instance").conflicts(["url", "file", "listCategories"]))
-  .addOption(new Option("--list-categories", "Print the instance's valid challenge categories and exit").conflicts(["url", "file", "delete"]))
+  .addOption(new Option("--group",       "Create challenges in GROUP_ID as USER_ID (private group)").conflicts(["tavern", "delete", "listCategories"]))
+  .addOption(new Option("--tavern",      "Create challenges in TAVERN_GROUP_ID as USER_ID").conflicts(["group", "delete", "listCategories"]))
+  .addOption(new Option("--delete <id>", "Delete a single challenge by ID from the self-hosted instance").conflicts(["url", "file", "group", "tavern", "listCategories"]))
+  .addOption(new Option("--list-categories", "Print the instance's valid challenge categories and exit").conflicts(["url", "file", "group", "tavern", "delete"]))
   .addHelpText("after", `
+Destinations (default = public challenge in the Tavern, created as the admin):
+  --tavern   create in TAVERN_GROUP_ID as your user (USER_ID/API_KEY)
+  --group    create in GROUP_ID as your user (USER_ID/API_KEY)
+
 Examples:
-  node import_challenges.js
-  node import_challenges.js --url https://habitica.com/challenges/7f5390b5-8703-48a8-9a28-829cc507b053
   node import_challenges.js --file my_challenges.json
+  node import_challenges.js --file my_challenges.json --group
+  node import_challenges.js --url https://habitica.com/challenges/7f5390b5-8703-48a8-9a28-829cc507b053 --tavern
   node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156
   node import_challenges.js --list-categories`);
 
 program.parse();
-const { url: urlArg, file: fileArg, delete: deleteArg, listCategories: listCategoriesFlag } = program.opts();
+const { url: urlArg, file: fileArg, group: groupFlag, tavern: tavernFlag, delete: deleteArg, listCategories: listCategoriesFlag } = program.opts();
 
 async function main() {
   if (deleteArg) {
-    validateEnv({ requireTavern: false });
+    validateEnv({ destination: "none" });
     await deleteChallenge(deleteArg);
     return;
   }
 
   if (listCategoriesFlag) {
-    validateEnv({ requireTavern: false });
+    validateEnv({ destination: "none" });
     await listCategories();
     return;
   }
 
-  validateEnv({ requireCom: !!urlArg });
+  const destination = groupFlag ? "group" : tavernFlag ? "tavern" : "public";
+  validateEnv({ requireCom: !!urlArg, destination });
+
+  const dest = groupFlag
+    ? { group: GROUP_ID,  headers: USER_HEADERS() }
+    : tavernFlag
+      ? { group: TAVERN_ID, headers: USER_HEADERS() }
+      : { group: TAVERN_ID, headers: ADMIN_HEADERS() };
 
   if (urlArg) {
     const challenge = await fetchFromHabitica(urlArg);
     console.log(`Importing "${challenge.name}" to ${HOST}...\n`);
-    await importChallenge(challenge, `"${challenge.name}"`);
+    await importChallenge(challenge, `"${challenge.name}"`, dest);
   } else if (fileArg) {
     const filePath = resolve(fileArg);
     const raw = JSON.parse(readFileSync(filePath, "utf8"));
     const challenges = Array.isArray(raw) ? raw : [raw];
     console.log(`Importing ${challenges.length} challenge(s) from ${fileArg} to ${HOST}...\n`);
-    await importList(challenges);
+    await importList(challenges, dest);
   } else {
     const files = ["take_this_challenges.json", "additional_challenges.json"];
     const challenges = files.flatMap((f) =>
       JSON.parse(readFileSync(join(__dirname, f), "utf8"))
     );
     console.log(`Importing ${challenges.length} challenges to ${HOST}...\n`);
-    await importList(challenges);
+    await importList(challenges, dest);
   }
 }
 
