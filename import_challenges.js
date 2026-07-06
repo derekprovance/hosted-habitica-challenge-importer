@@ -2,7 +2,7 @@
 import { readFileSync } from "fs";
 import { join, dirname, resolve } from "path";
 import { fileURLToPath } from "url";
-import { program } from "commander";
+import { program, Option } from "commander";
 import { config } from "dotenv";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -18,9 +18,9 @@ const TAVERN_ID = process.env.TAVERN_GROUP_ID;
 const COM_ID    = process.env.HABITICA_COM_USER_ID;
 const COM_KEY   = process.env.HABITICA_COM_API_KEY;
 
-function validateEnv(requireCom = false, requireGroup = true) {
+function validateEnv({ requireCom = false, requireTavern = true } = {}) {
   const required = ["HABITICA_HOST", "ADMIN_USER_ID", "ADMIN_API_KEY"];
-  if (requireGroup) required.push("TAVERN_GROUP_ID");
+  if (requireTavern) required.push("TAVERN_GROUP_ID");
   const missing = required.filter((k) => !process.env[k]);
   if (requireCom) {
     if (!COM_ID) missing.push("HABITICA_COM_USER_ID");
@@ -48,16 +48,20 @@ const COM_HEADERS = () => ({
 
 // --- Category resolution (dynamic, fetched from instance) ---
 
-let _validCategories = null;
+let _categoryOptions = null;
 
-async function getValidCategories() {
-  if (_validCategories) return _validCategories;
+async function fetchCategoryOptions() {
+  if (_categoryOptions) return _categoryOptions;
   const res = await fetch(`${HOST}/api/v3/content`, { headers: ADMIN_HEADERS() });
   const json = await res.json();
   if (!res.ok) throw new Error(`Failed to fetch content: ${res.status}`);
-  const cats = json.data?.categoryOptions ?? [];
-  _validCategories = new Set(cats.map((c) => c.key));
-  return _validCategories;
+  _categoryOptions = json.data?.categoryOptions ?? [];
+  return _categoryOptions;
+}
+
+async function getValidCategories() {
+  const cats = await fetchCategoryOptions();
+  return new Set(cats.map((c) => c.key));
 }
 
 async function mapCategories(cats) {
@@ -71,6 +75,16 @@ async function mapCategories(cats) {
     }
     return [{ slug, name: slug }];
   });
+}
+
+async function listCategories() {
+  const cats = await fetchCategoryOptions();
+  const sorted = [...cats].sort((a, b) => a.key.localeCompare(b.key));
+  console.log(`Valid challenge categories on ${HOST}:\n`);
+  for (const c of sorted) {
+    console.log(`  ${c.key} — ${c.name || c.key}`);
+  }
+  console.log(`\n${sorted.length} total.`);
 }
 
 // --- Helpers ---
@@ -208,37 +222,35 @@ async function fetchFromHabitica(url) {
 program
   .name("import_challenges")
   .description("Import challenges into a self-hosted Habitica instance")
-  .option("--url <url>",    "Import a single challenge from a habitica.com URL")
-  .option("--file <path>",  "Import from a specific JSON file (single object or array)")
-  .option("--delete <id>",  "Delete a single challenge by ID from the self-hosted instance")
+  .addOption(new Option("--url <url>",   "Import a single challenge from a habitica.com URL").conflicts(["file", "delete", "listCategories"]))
+  .addOption(new Option("--file <path>", "Import from a specific JSON file (single object or array)").conflicts(["url", "delete", "listCategories"]))
+  .addOption(new Option("--delete <id>", "Delete a single challenge by ID from the self-hosted instance").conflicts(["url", "file", "listCategories"]))
+  .addOption(new Option("--list-categories", "Print the instance's valid challenge categories and exit").conflicts(["url", "file", "delete"]))
   .addHelpText("after", `
 Examples:
   node import_challenges.js
   node import_challenges.js --url https://habitica.com/challenges/7f5390b5-8703-48a8-9a28-829cc507b053
   node import_challenges.js --file my_challenges.json
-  node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156`);
+  node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156
+  node import_challenges.js --list-categories`);
 
 program.parse();
-const { url: urlArg, file: fileArg, delete: deleteArg } = program.opts();
+const { url: urlArg, file: fileArg, delete: deleteArg, listCategories: listCategoriesFlag } = program.opts();
 
 async function main() {
-  if (deleteArg && (urlArg || fileArg)) {
-    console.error("Error: --delete cannot be combined with --url or --file.");
-    program.help();
-  }
-
   if (deleteArg) {
-    validateEnv(false, false);
+    validateEnv({ requireTavern: false });
     await deleteChallenge(deleteArg);
     return;
   }
 
-  if (urlArg && fileArg) {
-    console.error("Error: --url and --file cannot be used together.");
-    program.help();
+  if (listCategoriesFlag) {
+    validateEnv({ requireTavern: false });
+    await listCategories();
+    return;
   }
 
-  validateEnv(!!urlArg);
+  validateEnv({ requireCom: !!urlArg });
 
   if (urlArg) {
     const challenge = await fetchFromHabitica(urlArg);

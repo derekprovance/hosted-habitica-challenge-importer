@@ -64,6 +64,14 @@ Add `--delete <id>` to remove one challenge from the self-hosted instance by its
 node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156
 ```
 
+### List valid categories
+
+```bash
+node import_challenges.js --list-categories
+```
+
+Prints the instance's fixed set of valid challenge categories (`key — name`) and exits. Categories are baked into Habitica's content and can't be created via the API — use this to see what's actually available before setting `categories` in your JSON.
+
 ## JSON Challenge Format
 
 See `take_this_challenges.json` for full examples. The expected shape:
