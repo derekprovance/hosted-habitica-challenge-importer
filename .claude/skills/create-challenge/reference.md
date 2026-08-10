@@ -64,9 +64,12 @@ newlines**, so a hand-written list inside `notes` renders as one run-on paragrap
 - **One task = one outing or work session.** Checklist ticks award nothing in the moment — XP/gold
   land only when the card completes — so a card must be finishable in a single trip or sitting,
   with the checklist as the things found or done *within* it. If each item would be its own trip,
-  restructure into outing-sized cards (e.g. one walkable loop per card).
+  restructure into outing-sized cards (e.g. one walkable loop per card). **Checklist items are the
+  fun** — things to find or notice ("one vegetable you can't name"), not administrative sub-steps;
+  the rewards are pacing, not the point.
 - **Each card stands alone.** Title + notes say where to go, what to do, what counts as done. No
-  "Part I/II" sequencing unless order genuinely matters.
+  "Part I/II" sequencing unless order genuinely matters. A real-world gate (a season, a Saturday)
+  is welcome — state it in the notes, so an unchecked card reads as anticipation, not a stall.
 - **`notes` is one or two sentences** — the one detail not obvious from `text`.
 - **`description` is one or two sentences** — an elevator pitch, not a story.
 - **`text` carries the task.** A specific, concrete title beats a vague title plus a long note.
