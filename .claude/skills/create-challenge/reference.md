@@ -67,6 +67,14 @@ So:
 - **Never put a list inside `notes`.** If a task has multiple steps or options, express them as
   `checklist` items (one tickable box each) or split them into separate tasks. Pick checklist when
   the steps belong to one outing or sitting; pick separate tasks when each is its own occasion.
+- **One task = one outing or work session.** Ticking a checklist item awards nothing in the moment;
+  XP/gold land only when the whole card completes. So the card must be completable in a single
+  outing/sitting, with the checklist as the things found or done *within* it. A checklist whose
+  items are each their own trip means weeks with zero reward — restructure those into
+  outing-sized cards (e.g. cluster waypoints into one walkable loop per card).
+- **Each card is an isolated adventure.** Title + notes must stand alone — where to go, what to do,
+  what counts as done — without the description explaining a system. Avoid numbered "Part I/II"
+  sequencing unless order genuinely matters.
 - **`notes` is one or two sentences.** It's the "why" or the one detail that isn't obvious from
   `text` — not a briefing. Anything longer belongs in checklist items.
 - **`description` is one or two sentences.** It's the challenge's elevator pitch on the join
