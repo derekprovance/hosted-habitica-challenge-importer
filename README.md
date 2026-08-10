@@ -1,6 +1,6 @@
 # Habitica Challenge Importer
 
-A Node.js CLI tool for importing challenges into a self-hosted Habitica instance — either from local JSON files or directly from a habitica.com challenge URL.
+A Node.js CLI for importing challenges into a self-hosted Habitica instance — from local JSON files or straight from a habitica.com challenge URL.
 
 ## Prerequisites
 
@@ -15,7 +15,7 @@ A Node.js CLI tool for importing challenges into a self-hosted Habitica instance
    npm install
    ```
 
-2. Copy the example env file and fill in your credentials:
+2. Copy the example env file:
 
    ```bash
    cp .env.example .env
@@ -23,37 +23,25 @@ A Node.js CLI tool for importing challenges into a self-hosted Habitica instance
 
 3. Edit `.env`:
 
-   - **Self-hosted instance**: The `HABITICA_HOST`, `ADMIN_USER_ID`, `ADMIN_API_KEY`, and `TAVERN_GROUP_ID` values are pre-filled for `quest.derek.pro`.
-   - **Habitica.com credentials** (only needed for `--url` mode): Find these at [habitica.com/user/settings/api](https://habitica.com/user/settings/api). Copy your **User ID** and **API Token** into `HABITICA_COM_USER_ID` and `HABITICA_COM_API_KEY`.
-   - **Your user credentials + group** (needed for the `--tavern` / `--group` destinations): set `USER_ID` and `API_KEY` to your own Habitica credentials, and `GROUP_ID` to your guild/party id (see [Destination: public / tavern / group](#destination-public--tavern--group)).
+   - **Self-hosted instance**: `HABITICA_HOST`, `ADMIN_USER_ID`, `ADMIN_API_KEY`, and `TAVERN_GROUP_ID` are pre-filled for `quest.derek.pro`.
+   - **Habitica.com credentials** (only for `--url` mode): copy your User ID and API Token from [habitica.com/user/settings/api](https://habitica.com/user/settings/api) into `HABITICA_COM_USER_ID` / `HABITICA_COM_API_KEY`.
+   - **Your user credentials + group** (for `--tavern` / `--group`): set `USER_ID` / `API_KEY` to your own credentials and `GROUP_ID` to your guild/party id.
 
 ## Usage
 
-```bash
-node import_challenges.js [options]
-```
-
-### Bulk JSON import (default)
-
-Imports all challenges from `take_this_challenges.json` and `additional_challenges.json`:
-
-```bash
-node import_challenges.js
-```
-
-### Import from a specific JSON file
+### Import from a JSON file
 
 ```bash
 node import_challenges.js --file my_challenges.json
 ```
 
-The JSON file can be a single challenge object or an array of challenges. See `take_this_challenges.json` for the expected format.
+The file can be a single challenge object or an array — see [JSON Challenge Format](#json-challenge-format).
+
+> Running with **no `--file`** falls back to two legacy filenames (`take_this_challenges.json`, `additional_challenges.json`) that aren't in this repo, and fails with `ENOENT`. Always pass `--file`.
 
 ### Destination: public / tavern / group
 
-Every import (`--file`, `--url`, or the default files) targets one of three
-destinations, chosen by a flag. The target group ids and user credentials come
-from `.env` — you don't pass ids on the command line.
+Every import targets one of three destinations, chosen by flag. Group ids and credentials come from `.env` — nothing is passed on the command line.
 
 | Flag | Where it's created | Created as |
 |---|---|---|
@@ -61,28 +49,11 @@ from `.env` — you don't pass ids on the command line.
 | `--tavern` | Tavern (`TAVERN_GROUP_ID`) | you (`USER_ID` / `API_KEY`) |
 | `--group` | your guild/party (`GROUP_ID`) | you (`USER_ID` / `API_KEY`) |
 
-```bash
-node import_challenges.js --file my_challenges.json --group     # into your GROUP_ID
-node import_challenges.js --file my_challenges.json --tavern    # into the Tavern, as you
-node import_challenges.js --file my_challenges.json             # public Tavern challenge, as admin
-```
-
 Notes:
-- Public challenges (the no-flag default and `--tavern`) require a `prize` of at
-  least **1 gem** — Habitica rejects a `prize` of `0` in the Tavern.
-- You don't need to hold the prize gems yourself. Habitica charges the prize to
-  whoever creates the challenge, so on `--tavern`/`--group` the tool tops your
-  `USER_ID` up from the admin's balance for the shortfall before creating. The
-  no-flag path already pays from the admin.
-- The prize is locked in at creation — Habitica has no endpoint to edit it, so
-  changing a prize means deleting the challenge and recreating it.
-- `official: true` is admin-only. It's sent on the no-flag path and dropped with
-  a warning on `--tavern`/`--group`.
-- `--tavern` and `--group` create the challenge (and attach its tasks, since only
-  the creator can) as `USER_ID`/`API_KEY`. Creating in a private guild/party
-  requires that user to be a member of it, so use your own credentials.
-- The tool errors up front if the env vars a destination needs are missing (e.g.
-  `--group` with no `GROUP_ID`).
+
+- Public challenges (no-flag and `--tavern`) require a `prize` of at least **1 gem**; a private `--group` challenge can be `0`.
+- You don't need to hold the prize gems — on `--tavern`/`--group` the tool tops your `USER_ID` up from the admin's balance before creating. The prize is locked at creation; changing it means delete and recreate.
+- Creating in a private guild/party requires the creator to be a member, which is why `--tavern`/`--group` act as your `USER_ID` (they also attach the tasks — only the creator can). The tool errors up front if a destination's env vars are missing.
 
 ### Import from a habitica.com URL
 
@@ -90,11 +61,9 @@ Notes:
 node import_challenges.js --url https://habitica.com/challenges/7f5390b5-8703-48a8-9a28-829cc507b053
 ```
 
-Requires `HABITICA_COM_USER_ID` and `HABITICA_COM_API_KEY` to be set in `.env`.
+Requires `HABITICA_COM_USER_ID` / `HABITICA_COM_API_KEY` in `.env`.
 
 ### Delete a single challenge
-
-Add `--delete <id>` to remove one challenge from the self-hosted instance by its ID:
 
 ```bash
 node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156
@@ -106,7 +75,7 @@ node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156
 node import_challenges.js --list-categories
 ```
 
-Prints the instance's fixed set of valid challenge categories (`key — name`) and exits. Categories are baked into Habitica's content and can't be created via the API — use this to see what's actually available before setting `categories` in your JSON.
+Prints the instance's fixed set of challenge categories (`key — name`). Categories can't be created via the API — check this before setting `categories` in your JSON.
 
 ### List existing challenges
 
@@ -116,13 +85,11 @@ node import_challenges.js --list-challenges --group    # your GROUP_ID, read as 
 node import_challenges.js --list-challenges --tavern   # Tavern, read as you
 ```
 
-Prints each challenge's id, name, prize, member count and leader for the destination group, then
-exits. It takes the same destination flags as an import. Listing a **private** guild requires your
-own credentials (`--group`) — the admin isn't a member and gets `404 Group not found`.
+Prints each challenge's id, name, prize, member count and leader. Listing a **private** guild requires your own credentials (`--group`) — the admin isn't a member and gets `404 Group not found`.
 
 ## JSON Challenge Format
 
-See `take_this_challenges.json` for full examples. The expected shape:
+The full schema (all fields, defaults, task types) is documented in `.claude/skills/create-challenge/reference.md`. The shape:
 
 ```json
 [
@@ -133,7 +100,7 @@ See `take_this_challenges.json` for full examples. The expected shape:
     "description": "Full description",
     "prize": 10,
     "official": false,
-    "categories": ["mental-health", "self-improvement"],
+    "categories": ["mental_health", "self_improvement"],
     "tasks": [
       { "type": "habit",  "text": "Task name", "notes": "Details", "up": true, "down": false, "priority": 1 },
       { "type": "daily",  "text": "Task name", "notes": "Details", "frequency": "weekly", "everyX": 1, "repeat": { "su": true, "m": false, "t": false, "w": false, "th": false, "f": false, "s": false }, "priority": 1 },
@@ -142,3 +109,5 @@ See `take_this_challenges.json` for full examples. The expected shape:
   }
 ]
 ```
+
+Category keys come from `--list-categories` and use underscores (`mental_health`), not hyphens.
