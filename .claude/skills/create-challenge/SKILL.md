@@ -20,6 +20,14 @@ Read `reference.md` in this skill directory for the full field schema, task-type
 
 2. **Build a single JSON object** (not an array — `--file` accepts a single object or an array, but one challenge at a time here) matching the schema in `reference.md`.
 
+   Follow the "Authoring guidance" section of `reference.md`. The rules that get broken most often:
+
+   - `description` and each `notes` are **one or two sentences**. Not a paragraph, not flavor prose.
+   - **Multi-step tasks use `checklist` items or become separate tasks** — never a bulleted list
+     written inside `notes`. Habitica collapses single newlines, so an inline list renders as one
+     run-on blob of text.
+   - Checklists work on `todo` and `daily` only; on a `habit` the importer warns and drops them.
+
 3. **Write it to a temp file** in the session scratchpad directory (not committed to the repo — this flow is about creating the live challenge, not maintaining a checked-in JSON library).
 
 4. **Show the built JSON to the user** for a final look before doing anything live.

@@ -122,17 +122,35 @@ function normalizePrize(prize) {
   return n;
 }
 
+// Read the body as text before deciding anything: a reverse-proxy 502/504 HTML page or an
+// empty-bodied 401 isn't JSON, and parsing first turns a real HTTP status into a misleading
+// `SyntaxError: Unexpected token '<'` — which then surfaces as the ✗ line for the challenge and
+// hides what actually went wrong on a write.
+async function readApiResponse(res) {
+  const raw = await res.text();
+  let json;
+  try {
+    json = raw ? JSON.parse(raw) : null;
+  } catch {
+    json = null;
+  }
+  if (!res.ok) {
+    const detail = json ? JSON.stringify(json) : (raw.trim().slice(0, 200) || "(empty body)");
+    throw new Error(`${res.status} ${res.statusText}: ${detail}`);
+  }
+  if (json === null) {
+    throw new Error(`${res.status} ${res.statusText}: expected JSON, got ${raw.trim().slice(0, 200) || "(empty body)"}`);
+  }
+  return json.data;
+}
+
 async function apiPost(path, body, headers = ADMIN_HEADERS()) {
   const res = await fetch(`${HOST}${path}`, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
   });
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error(`${res.status} ${res.statusText}: ${JSON.stringify(json)}`);
-  }
-  return json.data;
+  return readApiResponse(res);
 }
 
 async function apiPut(path, body, headers = ADMIN_HEADERS()) {
@@ -141,20 +159,12 @@ async function apiPut(path, body, headers = ADMIN_HEADERS()) {
     headers,
     body: JSON.stringify(body),
   });
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error(`${res.status} ${res.statusText}: ${JSON.stringify(json)}`);
-  }
-  return json.data;
+  return readApiResponse(res);
 }
 
 async function apiFetch(url, headers) {
   const res = await fetch(url, { headers });
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error(`${res.status} ${res.statusText}: ${JSON.stringify(json)}`);
-  }
-  return json.data;
+  return readApiResponse(res);
 }
 
 // --- Single-challenge operations (list / delete) ---
@@ -189,6 +199,29 @@ async function deleteChallenge(id) {
 
 // --- Task builder ---
 
+// Habitica accepts an inline `checklist` on create even though apidoc omits it from the
+// CreateChallengeTasks body params — verified against the live instance, same undocumented-but-
+// accepted pattern as `categories` on the challenge itself. Habits have no checklist in the task
+// model and drop it silently, so warn instead of letting the items disappear without a trace.
+function buildChecklist(task) {
+  if (task.checklist === undefined || task.checklist === null) return null;
+  if (!Array.isArray(task.checklist)) {
+    throw new Error(`Invalid checklist on "${task.text}" — must be an array of strings or { text } objects`);
+  }
+  if (task.checklist.length === 0) return null;
+  if (task.type === "habit") {
+    console.warn(`  ⚠ Dropped checklist on habit "${task.text}" — habits don't support checklists`);
+    return null;
+  }
+  return task.checklist.map((item) => {
+    const text = typeof item === "string" ? item : item && item.text;
+    if (typeof text !== "string" || text.trim() === "") {
+      throw new Error(`Invalid checklist item ${JSON.stringify(item)} on "${task.text}" — needs a non-empty text string`);
+    }
+    return { text, completed: typeof item === "object" && item.completed === true };
+  });
+}
+
 function buildTaskPayload(task) {
   const base = {
     type: task.type,
@@ -196,6 +229,8 @@ function buildTaskPayload(task) {
     notes: task.notes || "",
     priority: task.priority || 1,
   };
+  const checklist = buildChecklist(task);
+  if (checklist) base.checklist = checklist;
   if (task.type === "habit") {
     base.up   = task.up   !== undefined ? task.up   : true;
     base.down = task.down !== undefined ? task.down : false;
@@ -217,9 +252,13 @@ function buildTaskPayload(task) {
 // Habitica escrows the prize from the *creator's* gem balance at create time, and the
 // prize is immutable afterwards — so any shortfall has to be covered before the create,
 // not patched up later. `balance` is gems / 4.
+async function readUserBalance() {
+  const me = await apiFetch(`${HOST}/api/v3/user`, USER_HEADERS());
+  return me.balance || 0;
+}
+
 async function ensurePrizeFunding(prizeGems) {
-  const me      = await apiFetch(`${HOST}/api/v3/user`, USER_HEADERS());
-  const balance = me.balance || 0;
+  const balance = await readUserBalance();
   const needed  = prizeGems / 4;
 
   // Compare in `balance` units, not gems: converting to gems first and rounding can round a
@@ -227,10 +266,24 @@ async function ensurePrizeFunding(prizeGems) {
   // CantAffordPrize — the exact failure this function exists to prevent.
   if (balance >= needed) return false;
 
-  // Only reached when the balance is short, so writing `needed` is a top-up by exactly the
-  // shortfall and never lowers it.
+  // `PUT /hall/heroes/:id` assigns `balance` absolutely — Habitica exposes no increment — so a
+  // top-up is a read-modify-write, and writing `needed` over a balance that grew since the read
+  // above would *destroy* the difference (a gem purchase mid-run, a concurrent import, a
+  // subscription grant). Re-check immediately before the write and skip if the balance is already
+  // covered. The remaining window is a single round trip and can't be closed without an atomic API.
+  const atWrite = await readUserBalance();
+  if (atWrite >= needed) return false;
+
   await apiPut(`/api/v3/hall/heroes/${USER_ID}`, { balance: needed }, ADMIN_HEADERS());
-  console.log(`  ⚠ Funded ${Math.ceil((needed - balance) * 4)} gem(s) from admin to cover the prize`);
+
+  // Confirm the top-up landed rather than trusting a 200: if it silently didn't, the create fails
+  // afterwards with an opaque CantAffordPrize, which is a much harder failure to read.
+  const after = await readUserBalance();
+  if (after < needed) {
+    throw new Error(`Prize funding did not take — balance is ${after * 4} gem(s), need ${needed * 4}`);
+  }
+
+  console.log(`  ⚠ Funded ${Math.ceil((needed - atWrite) * 4)} gem(s) from admin to cover the prize`);
   await sleep(200);
   return true;
 }
@@ -238,6 +291,14 @@ async function ensurePrizeFunding(prizeGems) {
 async function importChallenge(challenge, label, dest) {
   try {
     const prize = normalizePrize(challenge.prize);
+    const tasks = challenge.tasks || [];
+
+    // Build the task payloads before anything irreversible happens. `buildTaskPayload` throws on
+    // malformed input, and once the challenge exists its prize is escrowed and immutable — a throw
+    // after the create would leave a paid-for, task-less challenge that `--delete` can't even
+    // reach in a private guild. Same reason funding runs after this: gems shouldn't move for a
+    // challenge whose tasks were never going to build.
+    const taskPayloads = tasks.map(buildTaskPayload);
 
     if (dest.fundFromAdmin && prize > 0) {
       await ensurePrizeFunding(prize);
@@ -262,11 +323,10 @@ async function importChallenge(challenge, label, dest) {
     const created = await apiPost("/api/v3/challenges", payload, dest.headers);
 
     const challengeId = created._id;
-    const tasks = challenge.tasks || [];
 
-    if (tasks.length > 0) {
+    if (taskPayloads.length > 0) {
       await sleep(200);
-      await apiPost(`/api/v3/tasks/challenge/${challengeId}`, tasks.map(buildTaskPayload), dest.headers);
+      await apiPost(`/api/v3/tasks/challenge/${challengeId}`, taskPayloads, dest.headers);
     }
 
     console.log(`✓ ${label} — id: ${challengeId}, tasks: ${tasks.length}, group: ${dest.group}`);

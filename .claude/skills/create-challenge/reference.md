@@ -23,8 +23,9 @@ Every task has these common fields:
 |---|---|---|---|
 | `type` | `"habit"` \| `"daily"` \| `"todo"` | yes | |
 | `text` | string | yes | Task title |
-| `notes` | string | no | Defaults to `""` |
+| `notes` | string | no | Defaults to `""`. Keep to **one or two sentences** — see "Authoring guidance" below |
 | `priority` | number | no | Defaults to `1`. Habitica values: `0.1` Trivial, `1` Easy, `1.5` Medium, `2` Hard |
+| `checklist` | array | no | Sub-steps shown as tickable boxes on the task. Accepts plain strings (`["Step one", "Step two"]`) or objects (`{ "text": "Step one", "completed": false }`) — the importer normalizes both. **`todo` and `daily` only**; Habitica's task model has no checklist on habits, so the importer warns and drops it there. Undocumented in apidoc but accepted on create (verified against the live instance). |
 
 ### `habit` — additional fields
 
@@ -54,6 +55,24 @@ Every task has these common fields:
 |---|---|---|
 | `date` | ISO date string | none — omitted from the payload entirely if not set (no due date) |
 
+## Authoring guidance
+
+Habitica renders `notes` and `description` as markdown in a narrow card, and **single newlines
+collapse into one paragraph**. A hand-rolled list inside `notes` therefore renders as a wall of
+run-on text with the bullet characters buried mid-sentence — it does not look like a list to the
+person reading the task.
+
+So:
+
+- **Never put a list inside `notes`.** If a task has multiple steps or options, express them as
+  `checklist` items (one tickable box each) or split them into separate tasks. Pick checklist when
+  the steps belong to one outing or sitting; pick separate tasks when each is its own occasion.
+- **`notes` is one or two sentences.** It's the "why" or the one detail that isn't obvious from
+  `text` — not a briefing. Anything longer belongs in checklist items.
+- **`description` is one or two sentences.** It's the challenge's elevator pitch on the join
+  screen, not a story. Resist multi-paragraph flavor text.
+- **`text` carries the task.** A specific, concrete title beats a vague title plus a long note.
+
 ## Worked example
 
 ```json
@@ -61,16 +80,29 @@ Every task has these common fields:
   "name": "Morning Routine Challenge",
   "shortName": "MorningRoutine",
   "summary": "Build a consistent morning routine",
-  "description": "Complete these tasks each morning to build momentum for the day.",
+  "description": "Small morning wins, done daily. Nothing here takes more than ten minutes.",
   "prize": 10,
-  "categories": ["mental-health", "self-improvement"],
+  "categories": ["mental_health", "self_improvement"],
   "tasks": [
-    { "type": "habit", "text": "Made the bed", "notes": "Small win, sets the tone", "up": true, "down": false, "priority": 1 },
-    { "type": "daily", "text": "Morning stretch", "notes": "5 minutes", "frequency": "weekly", "everyX": 1, "repeat": { "su": true, "m": true, "t": true, "w": true, "th": true, "f": true, "s": true }, "priority": 1 },
-    { "type": "todo", "text": "Set up habit tracker for the week", "notes": "One-time setup", "priority": 1.5 }
+    { "type": "habit", "text": "Made the bed", "notes": "Small win, sets the tone.", "up": true, "down": false, "priority": 1 },
+    { "type": "daily", "text": "Morning stretch", "notes": "Five minutes, before coffee.", "frequency": "weekly", "everyX": 1, "repeat": { "su": true, "m": true, "t": true, "w": true, "th": true, "f": true, "s": true }, "priority": 1 },
+    {
+      "type": "todo",
+      "text": "Set up the week's habit tracker",
+      "notes": "One-time setup for the rest of the challenge.",
+      "priority": 1.5,
+      "checklist": [
+        "Pick the three habits to track",
+        "Put a reminder on the calendar",
+        "Leave the tracker somewhere visible"
+      ]
+    }
   ]
 }
 ```
+
+Note the categories use underscores (`mental_health`), matching the keys `--list-categories`
+actually prints — not hyphens.
 
 ## Listing valid categories
 
