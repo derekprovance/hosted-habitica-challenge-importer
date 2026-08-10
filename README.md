@@ -70,6 +70,14 @@ node import_challenges.js --file my_challenges.json             # public Tavern 
 Notes:
 - Public challenges (the no-flag default and `--tavern`) require a `prize` of at
   least **1 gem** — Habitica rejects a `prize` of `0` in the Tavern.
+- You don't need to hold the prize gems yourself. Habitica charges the prize to
+  whoever creates the challenge, so on `--tavern`/`--group` the tool tops your
+  `USER_ID` up from the admin's balance for the shortfall before creating. The
+  no-flag path already pays from the admin.
+- The prize is locked in at creation — Habitica has no endpoint to edit it, so
+  changing a prize means deleting the challenge and recreating it.
+- `official: true` is admin-only. It's sent on the no-flag path and dropped with
+  a warning on `--tavern`/`--group`.
 - `--tavern` and `--group` create the challenge (and attach its tasks, since only
   the creator can) as `USER_ID`/`API_KEY`. Creating in a private guild/party
   requires that user to be a member of it, so use your own credentials.
@@ -100,6 +108,18 @@ node import_challenges.js --list-categories
 
 Prints the instance's fixed set of valid challenge categories (`key — name`) and exits. Categories are baked into Habitica's content and can't be created via the API — use this to see what's actually available before setting `categories` in your JSON.
 
+### List existing challenges
+
+```bash
+node import_challenges.js --list-challenges            # Tavern, read as the admin
+node import_challenges.js --list-challenges --group    # your GROUP_ID, read as you
+node import_challenges.js --list-challenges --tavern   # Tavern, read as you
+```
+
+Prints each challenge's id, name, prize, member count and leader for the destination group, then
+exits. It takes the same destination flags as an import. Listing a **private** guild requires your
+own credentials (`--group`) — the admin isn't a member and gets `404 Group not found`.
+
 ## JSON Challenge Format
 
 See `take_this_challenges.json` for full examples. The expected shape:
@@ -112,6 +132,7 @@ See `take_this_challenges.json` for full examples. The expected shape:
     "summary": "One-line summary",
     "description": "Full description",
     "prize": 10,
+    "official": false,
     "categories": ["mental-health", "self-improvement"],
     "tasks": [
       { "type": "habit",  "text": "Task name", "notes": "Details", "up": true, "down": false, "priority": 1 },

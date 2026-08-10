@@ -10,7 +10,8 @@ Source of truth: `import_challenges.js` (`buildTaskPayload`, `importChallenge`, 
 | `shortName` | string | yes | Short display name |
 | `summary` | string | no | Defaults to `name` if omitted |
 | `description` | string | no | Defaults to `""` |
-| `prize` | number | no | Gems awarded; defaults to `0`. Note: public destinations (no flag / `--tavern`) require `prize >= 1`. |
+| `prize` | number | no | Gems awarded; defaults to `0`. Must be a **whole number ≥ 0** — anything else is rejected before the import call. Public destinations (no flag / `--tavern`) require `prize >= 1`. The prize is escrowed from the creator at create time and can never be edited afterwards — changing it means delete + recreate. You do **not** need to hold the gems yourself: on `--tavern`/`--group` the admin tops `USER_ID` up for the shortfall before creating. |
+| `official` | boolean | no | Defaults to `false`. Marks the challenge as an official Habitica challenge. **Admin-only** — it is only sent on the no-flag (admin) path; on `--tavern`/`--group` it is dropped with a warning. Distinct from the `habitica_official` *category*. |
 | `categories` | string[] | no | Must be one of the instance's fixed category keys — Habitica ships a hardcoded category list with no API to add to it. Run `node import_challenges.js --list-categories` to print the current valid keys/names before picking; unknown slugs are silently dropped at import time with a console warning, not an error, so pre-checking here avoids losing categories silently. **Exception:** `habitica_official` is staff-reserved — applying it as a non-admin user (`--tavern`/`--group`) fails the entire create with `401 NotAuthorized: "You don't have the required privileges."`, so don't pick it unless creating as the admin. |
 | `tasks` | array | no | See task types below; defaults to `[]` |
 
@@ -47,7 +48,11 @@ Every task has these common fields:
 { "su": false, "m": true, "t": false, "w": true, "th": false, "f": true, "s": false }
 ```
 
-### `todo` — no additional fields beyond the common ones.
+### `todo` — additional fields
+
+| Field | Type | Default |
+|---|---|---|
+| `date` | ISO date string | none — omitted from the payload entirely if not set (no due date) |
 
 ## Worked example
 

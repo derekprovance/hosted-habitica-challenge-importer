@@ -11,7 +11,7 @@ config({ path: join(__dirname, ".env") });
 
 // --- Config (from .env via --env-file) ---
 
-const HOST      = process.env.HABITICA_HOST;
+const HOST      = normalizeHost(process.env.HABITICA_HOST);
 const ADMIN_ID  = process.env.ADMIN_USER_ID;
 const ADMIN_KEY = process.env.ADMIN_API_KEY;
 const TAVERN_ID = process.env.TAVERN_GROUP_ID;
@@ -98,13 +98,46 @@ async function listCategories() {
 
 // --- Helpers ---
 
+// Accepts a bare hostname ("example.com") or a full origin; always returns a
+// scheme-qualified origin with no trailing slash so `${HOST}/api/v3/...` parses.
+function normalizeHost(host) {
+  if (!host) return host;
+  const trimmed = host.trim().replace(/\/+$/, "");
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// The prize drives a real gem transfer (`prize / 4` off the creator's balance), so a
+// negative, fractional or non-numeric value would produce a nonsense balance write and an
+// unusable challenge. Reject it here rather than sending it to the API.
+function normalizePrize(prize) {
+  if (prize === undefined || prize === null || prize === "") return 0;
+  const n = typeof prize === "number" || typeof prize === "string" ? Number(prize) : NaN;
+  if (!Number.isInteger(n) || n < 0) {
+    throw new Error(`Invalid prize ${JSON.stringify(prize)} — must be a whole number of gems, 0 or more`);
+  }
+  return n;
 }
 
 async function apiPost(path, body, headers = ADMIN_HEADERS()) {
   const res = await fetch(`${HOST}${path}`, {
     method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+  const json = await res.json();
+  if (!res.ok) {
+    throw new Error(`${res.status} ${res.statusText}: ${JSON.stringify(json)}`);
+  }
+  return json.data;
+}
+
+async function apiPut(path, body, headers = ADMIN_HEADERS()) {
+  const res = await fetch(`${HOST}${path}`, {
+    method: "PUT",
     headers,
     body: JSON.stringify(body),
   });
@@ -124,7 +157,22 @@ async function apiFetch(url, headers) {
   return json.data;
 }
 
-// --- Delete a single challenge ---
+// --- Single-challenge operations (list / delete) ---
+
+// Uses `dest.headers`, not admin creds: the admin isn't a member of a private guild and
+// gets a 404 there, so listing a `--group` destination has to run as USER_ID.
+async function listChallenges(dest) {
+  const challenges = await apiFetch(`${HOST}/api/v3/challenges/groups/${dest.group}`, dest.headers);
+  console.log(`Challenges in group ${dest.group} on ${HOST}:\n`);
+  for (const c of challenges) {
+    const leader = c.leader?.profile?.name || c.leader?._id || "?";
+    const flags  = [`prize: ${c.prize}`, `members: ${c.memberCount}`, `by: ${leader}`];
+    if (c.official) flags.push("official");
+    console.log(`  ${c._id}  ${c.name}`);
+    console.log(`    ${flags.join(", ")}`);
+  }
+  console.log(`\n${challenges.length} total.`);
+}
 
 async function deleteChallenge(id) {
   const challenge = await apiFetch(`${HOST}/api/v3/challenges/${id}`, ADMIN_HEADERS());
@@ -166,17 +214,52 @@ function buildTaskPayload(task) {
 
 // --- Import a single challenge object ---
 
+// Habitica escrows the prize from the *creator's* gem balance at create time, and the
+// prize is immutable afterwards — so any shortfall has to be covered before the create,
+// not patched up later. `balance` is gems / 4.
+async function ensurePrizeFunding(prizeGems) {
+  const me      = await apiFetch(`${HOST}/api/v3/user`, USER_HEADERS());
+  const balance = me.balance || 0;
+  const needed  = prizeGems / 4;
+
+  // Compare in `balance` units, not gems: converting to gems first and rounding can round a
+  // deficient balance up past the threshold, skip the top-up, and let the create fail with
+  // CantAffordPrize — the exact failure this function exists to prevent.
+  if (balance >= needed) return false;
+
+  // Only reached when the balance is short, so writing `needed` is a top-up by exactly the
+  // shortfall and never lowers it.
+  await apiPut(`/api/v3/hall/heroes/${USER_ID}`, { balance: needed }, ADMIN_HEADERS());
+  console.log(`  ⚠ Funded ${Math.ceil((needed - balance) * 4)} gem(s) from admin to cover the prize`);
+  await sleep(200);
+  return true;
+}
+
 async function importChallenge(challenge, label, dest) {
   try {
-    const created = await apiPost("/api/v3/challenges", {
+    const prize = normalizePrize(challenge.prize);
+
+    if (dest.fundFromAdmin && prize > 0) {
+      await ensurePrizeFunding(prize);
+    }
+
+    const payload = {
       name:        challenge.name,
       shortName:   challenge.shortName,
       summary:     challenge.summary || challenge.name,
       description: challenge.description || "",
       group:       dest.group,
-      prize:       challenge.prize || 0,
+      prize:       prize,
       categories:  await mapCategories(challenge.categories),
-    }, dest.headers);
+    };
+
+    // `official` is admin-only; dropping it beats a hard 401 on the whole create.
+    if (challenge.official === true) {
+      if (dest.isAdmin) payload.official = true;
+      else console.warn("  ⚠ \"official\" requires admin — skipping it on this destination");
+    }
+
+    const created = await apiPost("/api/v3/challenges", payload, dest.headers);
 
     const challengeId = created._id;
     const tasks = challenge.tasks || [];
@@ -235,22 +318,27 @@ program
   .addOption(new Option("--file <path>", "Import from a specific JSON file (single object or array)").conflicts(["url", "delete", "listCategories"]))
   .addOption(new Option("--group",       "Create challenges in GROUP_ID as USER_ID (private group)").conflicts(["tavern", "delete", "listCategories"]))
   .addOption(new Option("--tavern",      "Create challenges in TAVERN_GROUP_ID as USER_ID").conflicts(["group", "delete", "listCategories"]))
-  .addOption(new Option("--delete <id>", "Delete a single challenge by ID from the self-hosted instance").conflicts(["url", "file", "group", "tavern", "listCategories"]))
-  .addOption(new Option("--list-categories", "Print the instance's valid challenge categories and exit").conflicts(["url", "file", "group", "tavern", "delete"]))
+  .addOption(new Option("--delete <id>", "Delete a single challenge by ID from the self-hosted instance").conflicts(["url", "file", "group", "tavern", "listCategories", "listChallenges"]))
+  .addOption(new Option("--list-categories", "Print the instance's valid challenge categories and exit").conflicts(["url", "file", "group", "tavern", "delete", "listChallenges"]))
+  .addOption(new Option("--list-challenges", "List the challenges in the destination group and exit").conflicts(["url", "file", "delete", "listCategories"]))
   .addHelpText("after", `
 Destinations (default = public challenge in the Tavern, created as the admin):
   --tavern   create in TAVERN_GROUP_ID as your user (USER_ID/API_KEY)
   --group    create in GROUP_ID as your user (USER_ID/API_KEY)
+
+--list-challenges honours the same destination flags to pick which group to read.
+Listing a private --group needs your own credentials; the admin can't see it.
 
 Examples:
   node import_challenges.js --file my_challenges.json
   node import_challenges.js --file my_challenges.json --group
   node import_challenges.js --url https://habitica.com/challenges/7f5390b5-8703-48a8-9a28-829cc507b053 --tavern
   node import_challenges.js --delete 26e334d9-a25e-4f60-8314-27a4ea681156
-  node import_challenges.js --list-categories`);
+  node import_challenges.js --list-categories
+  node import_challenges.js --list-challenges --group`);
 
 program.parse();
-const { url: urlArg, file: fileArg, group: groupFlag, tavern: tavernFlag, delete: deleteArg, listCategories: listCategoriesFlag } = program.opts();
+const { url: urlArg, file: fileArg, group: groupFlag, tavern: tavernFlag, delete: deleteArg, listCategories: listCategoriesFlag, listChallenges: listChallengesFlag } = program.opts();
 
 async function main() {
   if (deleteArg) {
@@ -269,10 +357,15 @@ async function main() {
   validateEnv({ requireCom: !!urlArg, destination });
 
   const dest = groupFlag
-    ? { group: GROUP_ID,  headers: USER_HEADERS() }
+    ? { group: GROUP_ID,  headers: USER_HEADERS(),  isAdmin: false, fundFromAdmin: true }
     : tavernFlag
-      ? { group: TAVERN_ID, headers: USER_HEADERS() }
-      : { group: TAVERN_ID, headers: ADMIN_HEADERS() };
+      ? { group: TAVERN_ID, headers: USER_HEADERS(),  isAdmin: false, fundFromAdmin: true }
+      : { group: TAVERN_ID, headers: ADMIN_HEADERS(), isAdmin: true,  fundFromAdmin: false };
+
+  if (listChallengesFlag) {
+    await listChallenges(dest);
+    return;
+  }
 
   if (urlArg) {
     const challenge = await fetchFromHabitica(urlArg);

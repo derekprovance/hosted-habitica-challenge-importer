@@ -1,6 +1,6 @@
 # Spec: fund the challenge prize via the admin, never the acting user
 
-Status: **future / not started**
+Status: **done** — implemented as `ensurePrizeFunding` in `import_challenges.js`.
 
 ## Problem
 
@@ -35,7 +35,7 @@ A challenge's intended `prize` should always be applied without depending on the
 acting user's current gem balance. Use the **admin** to cover the gem cost so the
 import never fails on affordability and never has to fall back to a `0` prize.
 
-## Proposed approach (to refine when picked up)
+## Approach (as implemented)
 
 The Habitica `prize` is deducted from the **creator's** balance at creation and
 is **immutable afterward** (there is no edit-prize endpoint) — so the funding
@@ -53,24 +53,37 @@ new flag is needed at call time), gated behind admin creds already validated by
 `validateEnv`. Keep the no-flag public path unchanged — it already funds from the
 admin.
 
-## Notes / open questions
+## Resolved decisions
 
-- **Exact admin funding endpoint/field.** Confirm how a self-hosted admin grants
-  gems to another user (likely a balance update on the target user; note
-  Habitica's `balance` is in the internal gem currency, not a 1:1 gem count —
-  verify the conversion before writing amounts). This is the main thing to nail
-  down before implementation.
-- **"After the fact" semantics.** Because the prize is escrowed at creation and
-  immutable, "admin sets the gem amount" is realized as admin *pre-funding the
-  user* rather than adjusting the challenge post-create. If a genuine post-create
-  adjustment is ever wanted, it would mean delete + recreate.
-- **Exact vs. buffer / no refund.** Decide whether to credit only the shortfall
-  or a small buffer, and whether leftover admin-granted gems should be reclaimed
-  (probably not — simpler to leave them).
-- **Scope.** Only `--group`/`--tavern` (user-credential) creates need this; the
-  admin already affords the public path. `--delete`/`--list-categories` are
-  unaffected.
-- **Idempotency / rate limits.** Funding adds an extra admin call per run; reuse
-  the existing `sleep()` pacing so it doesn't trip rate limiting.
-- No test/mock mode exists; verification means a live round trip — set a prize
-  above `USER_ID`'s balance and confirm the create succeeds with the full prize.
+- **Admin funding endpoint/field.** `PUT /api/v3/hall/heroes/:heroId` with body
+  `{ "balance": <n> }`, sent with `ADMIN_HEADERS()`. The route is admin-gated —
+  verified on the instance: 200 with the admin credentials, 401 with `USER_ID`'s.
+  The same route's `itemPath`/`itemVal` fields grant arbitrary items, which is
+  the only way to award a non-gem prize (out of scope here; see CLAUDE.md).
+- **Conversion.** Habitica's `balance` is **gems ÷ 4** (the instance admin holds
+  `balance: 5000` = 20,000 gems; `USER_ID` held `0.25` = 1 gem). `ensurePrizeFunding`
+  reads `GET /api/v3/user` as the user and compares **in `balance` units** —
+  `balance >= prizeGems / 4` — then writes `balance: prizeGems / 4`, which is exact
+  for integer prizes with no float drift.
+
+  The comparison deliberately stays in `balance` units. An earlier version converted
+  to gems first with `Math.round(balance * 4)`, which rounds a *deficient* balance up
+  past the threshold: with `balance: 1.9` and an 8-gem prize it computed 8 gems, skipped
+  the top-up, and let the create fail with `CantAffordPrize` — the exact failure this
+  function exists to prevent.
+- **Prize validation.** `normalizePrize` rejects anything that isn't a whole number of
+  gems ≥ 0 before any funding happens, since the prize drives a real balance write and a
+  fractional or negative value would produce a nonsense transfer.
+- **Exact, no buffer, no reclaim.** The write only happens when the user is short,
+  so setting the balance to `prizeGems / 4` is precisely a top-up by the shortfall
+  and never lowers it. Leftover gems are not reclaimed.
+- **"After the fact" semantics.** Unchanged from the problem statement: the prize
+  is escrowed at creation and immutable (`PUT /api/v3/challenges/:id` accepts only
+  `name`/`summary`/`description`), so this is realized as pre-funding, never as a
+  post-create adjustment. A genuine change still means delete + recreate.
+- **Scope.** Gated on `dest.fundFromAdmin`, true only for `--tavern`/`--group`.
+  The no-flag public path and `--delete`/`--list-categories` are untouched, and
+  the funding branch is skipped entirely when `prize` is `0`.
+- **Rate limits.** Reuses the existing `sleep(200)` pacing after the funding write.
+- **Failure handling.** The call sits inside `importChallenge`'s existing `try`,
+  so a funding failure reports `✗` for that one challenge and the run continues.
